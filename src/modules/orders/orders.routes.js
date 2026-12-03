@@ -1376,8 +1376,14 @@ async function aplicarAsignacion(req, client, { vistaPrevia = false } = {}) {
         ]
       );
     }
+    // 3-dic-2026 · Una sesión enviada que YA PASÓ y se quita es una visita que no
+    // se hizo (JD&D, Supertaxis secuencia 129: «solo se hicieron 4 de 21 horas»).
+    // No se le manda cancelación al asesor: ese evento ya quedó atrás en su
+    // calendario y el correo solo confundiría. Decisión del dueño, 3-dic.
+    const ahoraCO = ahoraColombia();
     for (const f of previas.values()) {
-      if (f.enviada_en && f.ics_uid) retiradas.push(f);
+      const yaPaso = `${f.fecha} ${f.hora_fin}` <= ahoraCO;
+      if (f.enviada_en && f.ics_uid && !yaPaso) retiradas.push(f);
     }
   }
 
@@ -2628,3 +2634,17 @@ router.delete('/:id/radicados/:radicadoId', RADICA, asyncHandler(async (req, res
 }));
 
 export default router;
+
+/**
+ * «2026-12-03 14:05» en hora de Colombia. El servidor corre en UTC y las franjas
+ * se guardan en hora local, así que «¿ya pasó?» se compara en esta zona.
+ */
+function ahoraColombia() {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date()).map((x) => [x.type, x.value])
+  );
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}

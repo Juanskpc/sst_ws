@@ -89,6 +89,19 @@ try {
   r = await asignar([s1, s2b, s3], { coasesores: [{ profesional_id: co, horas: 3 }] });
   ok(r.status === 200 && /ZZ PARTES COASESOR/.test(r.body?.message ?? '') && !/ZZ PARTES PRINCIPAL/.test(r.body?.message ?? ''),
     'solo le escribe al asesor adicional', r.body?.message);
+
+  // 3-dic-2026 · Una sesión enviada que YA PASÓ y no se hizo (Supertaxis 129) se quita sin
+  // mandarle cancelación al asesor.
+  console.log('— 8. Quitar una sesión enviada que ya pasó —');
+  const pasada = { fecha: '2020-01-15', hora_inicio: '08:00', hora_fin: '10:00' };
+  r = await asignar([pasada, s1, s2b, s3], { coasesores: [{ profesional_id: co, horas: 3 }] });
+  ok(r.status === 200, 'se envía una sesión en el pasado', r.body?.message);
+  r = await previa([s1, s2b, s3], { coasesores: [{ profesional_id: co, horas: 3 }] });
+  ok(r.status === 200 && (r.body?.data?.canceladas ?? []).length === 0, 'la vista previa no anuncia cancelación', JSON.stringify(r.body?.data?.canceladas));
+  r = await asignar([s1, s2b, s3], { coasesores: [{ profesional_id: co, horas: 3 }] });
+  ok(r.status === 200 && r.body.sin_cambios === true && r.body.correo_enviado === false, 'quitarla no le escribe a nadie', r.body?.message);
+  m = await marcas();
+  ok(!m.some((f) => f.fecha === pasada.fecha), 'la sesión pasada ya no está');
 } finally {
   if (orden) {
     for (const t of ['franjas_visita', 'documentos_generados', 'enlaces_publicos', 'historial_estados_orden', 'orden_coasesores']) {
