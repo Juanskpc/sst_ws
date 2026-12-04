@@ -176,12 +176,18 @@ const total = (lineas) => Number(deCentavos(lineas.reduce(
 function grupoDePrefactura(pf, filas, ordenesPorId) {
   const lineas = [];
   let yaFacturadas = 0;
+  let valorYaFacturado = 0;
+  const facturasPrevias = new Set();
   let sinOrden = 0;
   for (const f of filas) {
     if (f.orden_id && !ordenesPorId.has(f.orden_id)) {
       // La orden existe pero no es candidata: o ya se facturó, o aún no está FINALIZADA.
-      yaFacturadas += f.orden_finalizada_facturada ? 1 : 0;
-      if (f.orden_finalizada_facturada) continue;
+      if (f.orden_finalizada_facturada) {
+        yaFacturadas += 1;
+        valorYaFacturado += Number(f.valor_a_facturar) || 0;
+        if (f.factura_previa) facturasPrevias.add(f.factura_previa);
+        continue;
+      }
       lineas.push({
         clave: `fila:${f.id}`, orden_id: f.orden_id, fila_id: f.id, codigo: f.orden_codigo,
         numero_orden: null, codigo_cronograma: f.codigo_cronograma, secuencia: f.secuencia,
@@ -225,6 +231,9 @@ function grupoDePrefactura(pf, filas, ordenesPorId) {
       valor_total: pf.valor_total != null ? Number(pf.valor_total) : null,
     },
     ya_facturadas: yaFacturadas,
+    // 4-dic-2026 · Aviso «esta prefactura ya se facturó en FE1014; queda por cobrar…».
+    valor_ya_facturado: Math.round(valorYaFacturado * 100) / 100,
+    facturas_previas: [...facturasPrevias],
     sin_orden: sinOrden,
     lineas,
     n_facturables: lineas.filter((l) => l.facturable).length,
@@ -258,7 +267,13 @@ export async function relacionPorFacturar({ arlId = null, pagadorTerceroId = nul
             f.actividad_programa, f.transporte, f.valor_a_facturar, o.codigo AS orden_codigo,
             (o.id IS NOT NULL AND (o.estado_cobro = 'FACTURADA' OR EXISTS (
                SELECT 1 FROM sst.documento_ordenes dor
-                WHERE dor.orden_id = o.id AND dor.documento_validado_id IS NOT NULL))) AS orden_finalizada_facturada
+                WHERE dor.orden_id = o.id AND dor.documento_validado_id IS NOT NULL))) AS orden_finalizada_facturada,
+            -- 4-dic-2026 · La factura validada que ya cobró esta fila (p. ej. «FE1014»), para avisar
+            -- que la prefactura ya se facturó en parte y no parezca que se va a cobrar dos veces.
+            (SELECT d.numero FROM sst.documento_ordenes dor
+               JOIN sst.documentos_electronicos d ON d.id = dor.documento_validado_id
+              WHERE o.id IS NOT NULL AND dor.orden_id = o.id
+              ORDER BY d.creado_en DESC LIMIT 1) AS factura_previa
        FROM sst.prefactura_filas f
        JOIN sst.prefacturas pf ON pf.id = f.prefactura_id
        -- La orden se busca también por cronograma+secuencia (30-sep-2026): si se
