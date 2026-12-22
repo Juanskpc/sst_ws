@@ -1,6 +1,5 @@
 import { pool, withTransaction } from '../../config/db.js';
 import { badRequest, notFound } from '../../utils/httpError.js';
-import { esBolivar } from '../../utils/bolivar.js';
 
 /**
  * 7-oct-2026 (reunión con JD&D) · Radicados de una orden ante la ARL.
@@ -10,7 +9,8 @@ import { esBolivar } from '../../utils/bolivar.js';
  * en el historial (se puede eliminar si fue un error). El VIGENTE es el más reciente,
  * y la orden guarda una copia para que la bandeja lo pinte sin otra consulta.
  *
- * Solo aplica a Bolívar, como el número de radicado del 1-oct-2026.
+ * Nació solo para Bolívar; desde el 21-dic-2026 aplica a todas las ARL (JD&D lo pidió
+ * para SURA, AXA y Colmena). Una orden particular, sin ARL, no tiene ante quién radicar.
  */
 
 const numeroLimpio = (v) => {
@@ -28,13 +28,13 @@ const fechaLimpia = (v) => {
   return String(v);
 };
 
-async function exigirOrdenBolivar(db, ordenId) {
+async function exigirOrdenDeArl(db, ordenId) {
   const o = (await db.query(
     `SELECT o.id, a.nombre AS arl FROM sst.ordenes_servicio o LEFT JOIN sst.arls a ON a.id = o.arl_id WHERE o.id = $1 FOR UPDATE OF o`,
     [ordenId],
   )).rows[0];
   if (!o) throw notFound('Orden no encontrada.');
-  if (!esBolivar(o.arl)) throw badRequest('El radicado solo aplica a las órdenes de Bolívar.');
+  if (!o.arl) throw badRequest('El radicado solo aplica a las órdenes de una ARL, no a las de clientes particulares.');
   return o;
 }
 
@@ -72,7 +72,7 @@ export async function listarRadicados(ordenId, db = pool) {
 /** Registra un radicado NUEVO: pasa a ser el vigente y el anterior queda en el historial. */
 export async function crearRadicado(ordenId, b = {}, usuarioId = null) {
   return withTransaction(async (db) => {
-    await exigirOrdenBolivar(db, ordenId);
+    await exigirOrdenDeArl(db, ordenId);
     await db.query(
       `INSERT INTO sst.orden_radicados (orden_id, numero, fecha, aprobado, creado_por) VALUES ($1, $2, $3, $4, $5)`,
       [ordenId, numeroLimpio(b.numero), fechaLimpia(b.fecha), b.aprobado === true, usuarioId],
@@ -85,7 +85,7 @@ export async function crearRadicado(ordenId, b = {}, usuarioId = null) {
 /** Corrige un radicado ya guardado (número, fecha o visto bueno). */
 export async function actualizarRadicado(ordenId, radicadoId, b = {}) {
   return withTransaction(async (db) => {
-    await exigirOrdenBolivar(db, ordenId);
+    await exigirOrdenDeArl(db, ordenId);
     const actual = (await db.query(
       `SELECT numero, to_char(fecha, 'YYYY-MM-DD') AS fecha, aprobado FROM sst.orden_radicados WHERE id = $1 AND orden_id = $2`,
       [radicadoId, ordenId],
@@ -106,7 +106,7 @@ export async function actualizarRadicado(ordenId, radicadoId, b = {}) {
 /** Elimina un radicado (vigente o del historial). Si era el vigente, pasa a serlo el anterior. */
 export async function eliminarRadicado(ordenId, radicadoId) {
   return withTransaction(async (db) => {
-    await exigirOrdenBolivar(db, ordenId);
+    await exigirOrdenDeArl(db, ordenId);
     const r = await db.query(`DELETE FROM sst.orden_radicados WHERE id = $1 AND orden_id = $2 RETURNING id`, [radicadoId, ordenId]);
     if (!r.rows[0]) throw notFound('Ese radicado no existe.');
     await sincronizarOrden(db, ordenId);

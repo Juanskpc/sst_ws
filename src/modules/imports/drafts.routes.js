@@ -108,7 +108,7 @@ const DRAFT_SELECT = `
          o.validado_plataforma_en AS os_validado_plataforma_en,
          uvp.nombre AS os_validado_plataforma_por,
          o.cobro_aprobado_en AS os_cobro_aprobado_en,
-         -- 1-oct-2026 · N.º de radicado ante Bolívar, bajo el botón de Cobro.
+         -- 1-oct-2026 · N.º de radicado ante la ARL, bajo el botón de Cobro.
          o.numero_radicado AS os_numero_radicado,
          -- 7-oct-2026 · Fecha y visto bueno del radicado vigente.
          to_char(o.radicado_fecha, 'YYYY-MM-DD') AS os_radicado_fecha,

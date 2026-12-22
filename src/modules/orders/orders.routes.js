@@ -25,9 +25,9 @@ import { referenciaConEmpresa } from '../../utils/referencia-orden.js';
 import { resolverEmpresaId } from '../companies/companies.service.js';
 import {
   casillasDeOrden, esCategoriaValida, esOpcional, etiquetaCategoria, listaEtiquetas, normalizarCategoria,
-  nombreCanonico, nombreOriginalLegible,
+  nombreCanonico, nombreOriginalLegible, CATEGORIA_OFICINA,
 } from '../../services/soportes.service.js';
-import { uploadSupports } from '../../middleware/upload.js';
+import { uploadDocumentosOficina, uploadSupports } from '../../middleware/upload.js';
 import { storage } from '../../services/storage.service.js';
 import { comprimirSoporte } from '../../services/compress.service.js';
 import {
@@ -400,6 +400,7 @@ router.get('/mias', asyncHandler(async (req, res) => {
                      ) ORDER BY s.subido_en DESC)
                 FROM sst.archivos_soporte s
                WHERE s.orden_id = o.id
+                 AND s.categoria IS DISTINCT FROM 'oficina' -- lo adjunta la oficina, no él
                  -- 7-oct-2026 · Solo los SUYOS (NULL = los del asesor principal).
                  AND COALESCE(s.profesional_id, o.profesional_asignado_id) = $1
             ), '[]'::json) AS soportes,
@@ -2102,7 +2103,7 @@ router.get('/:id/supports', asyncHandler(async (req, res) => {
       ORDER BY (s.profesional_id IS NOT NULL), p.nombre,
                CASE s.categoria
                  WHEN 'acta' THEN 1 WHEN 'asistencia' THEN 2 WHEN 'evidencias' THEN 3
-                 WHEN 'informe' THEN 4
+                 WHEN 'informe' THEN 4 WHEN 'oficina' THEN 10
                  ELSE 9 END,
                s.subido_en`,
     [req.params.id]
@@ -2237,6 +2238,74 @@ router.post('/:id/supports', requireRole('admin', 'administrativo'), uploadSuppo
 }));
 
 /**
+ * 22-dic-2026 · OTROS DOCUMENTOS de la orden, que adjunta la oficina.
+ *
+ * Petición de JD&D: para cobrarle a AXA hay que entregar, además de lo que sube el
+ * asesor, el correo «Caso Aprobado» de la ARL, y no había dónde ponerlo. Van en el
+ * paquete de la factura (`paquete.service.js`), después de los soportes.
+ *
+ * Se suman, no se reemplazan, y valen en cualquier estado de la orden: la aprobación
+ * llega cuando la ARL quiere, a veces con la factura ya emitida.
+ */
+const ADJUNTA = requireRole('admin', 'administrativo', 'contador');
+router.post('/:id/documentos-oficina', ADJUNTA, uploadDocumentosOficina, asyncHandler(async (req, res) => {
+  const archivos = req.files ?? [];
+  if (!archivos.length) throw badRequest('Elija al menos un documento.');
+  const subidos = [];
+  try {
+    const saved = await withTransaction(async (client) => {
+      // FOR UPDATE: dos subidas a la vez no deben repartir el mismo número de archivo.
+      const orden = (await client.query(
+        `SELECT id, codigo FROM sst.ordenes_servicio WHERE id=$1 FOR UPDATE`, [req.params.id]
+      )).rows[0];
+      if (!orden) throw badRequest('OS no encontrada');
+      let indice = (await client.query(
+        `SELECT count(*)::int AS n FROM sst.archivos_soporte WHERE orden_id=$1 AND categoria=$2`,
+        [orden.id, CATEGORIA_OFICINA.clave]
+      )).rows[0].n;
+      const filas = [];
+      for (const archivo of archivos) {
+        const c = await comprimirSoporte({ buffer: archivo.buffer, mime: archivo.mimetype });
+        const nombre = nombreCanonico(CATEGORIA_OFICINA.clave, c.mime, indice++);
+        const key = await storage.put(`supports/${orden.id}`, nombre, c.buffer);
+        subidos.push(key);
+        filas.push((await client.query(
+          `INSERT INTO sst.archivos_soporte
+             (orden_id, url_archivo, nombre_original, nombre_archivo, categoria, mime,
+              tamano_bytes, tamano_original_bytes, via_enlace_publico, subido_por_usuario_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,false,$9) RETURNING *`,
+          [orden.id, key, nombreOriginalLegible(archivo.originalname), nombre, CATEGORIA_OFICINA.clave,
+           c.mime, c.buffer.length, c.original, req.user.sub]
+        )).rows[0]);
+      }
+      return filas;
+    });
+    res.status(201).json({
+      message: saved.length === 1 ? 'Se agregó 1 documento a la orden.' : `Se agregaron ${saved.length} documentos a la orden.`,
+      data: saved,
+    });
+  } catch (err) {
+    // Sin fila que lo nombre, el binario quedaría huérfano para siempre.
+    await Promise.all(subidos.map((k) => storage.remove(k).catch(() => {})));
+    throw err;
+  }
+}));
+
+/** Quita un documento que adjuntó la oficina. Los del profesional no se borran por aquí. */
+router.delete('/:id/documentos-oficina/:archivoId', ADJUNTA, asyncHandler(async (req, res) => {
+  const r = await pool.query(
+    `DELETE FROM sst.archivos_soporte WHERE id=$1 AND orden_id=$2 AND categoria=$3
+      RETURNING url_archivo, nombre_original`,
+    [req.params.archivoId, req.params.id, CATEGORIA_OFICINA.clave]
+  );
+  if (!r.rows[0]) throw badRequest('Ese documento no existe o no lo adjuntó la oficina.');
+  await storage.remove(r.rows[0].url_archivo)
+    .catch((e) => console.error('[soportes] no se pudo borrar el archivo:', r.rows[0].url_archivo, e?.message));
+  console.log(`[soportes] orden ${req.params.id} · la oficina quitó «${r.rows[0].nombre_original}»`);
+  res.json({ message: 'Documento quitado de la orden.' });
+}));
+
+/**
  * M7 · Verificación — Aceptar los soportes: EJECUTADA → FINALIZADA.
  *
  * EJECUTADA la pone el profesional al subir los archivos; este paso es el del
@@ -2363,7 +2432,7 @@ router.post('/:id/reject', requireRole('admin'), asyncHandler(async (req, res) =
     // Sin lista (cliente antiguo): se devuelve lo que cada uno tiene subido.
     const conArchivo = (await pool.query(
       `SELECT DISTINCT COALESCE(categoria,'otros') AS categoria, profesional_id
-         FROM sst.archivos_soporte WHERE orden_id=$1`, [req.params.id]
+         FROM sst.archivos_soporte WHERE orden_id=$1 AND categoria IS DISTINCT FROM 'oficina'`, [req.params.id]
     )).rows.map((r) => ({ categoria: normalizarCategoria(r.categoria), profesional_id: r.profesional_id }));
     lista = conArchivo.length ? conArchivo : suyas.map((c) => ({ categoria: c, profesional_id: null }));
   }
@@ -2614,7 +2683,7 @@ router.patch('/:id/validado-plataforma', requireRole('admin', 'administrativo', 
 }));
 
 /**
- * 7-oct-2026 · Radicados de la orden ante Bolívar: número, fecha y visto bueno, con
+ * 7-oct-2026 · Radicados de la orden ante la ARL: número, fecha y visto bueno, con
  * historial (reemplaza al texto suelto del 1-oct). El vigente es el más reciente.
  * Cada llamada devuelve la lista completa, ya ordenada.
  */

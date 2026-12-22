@@ -60,6 +60,11 @@ const SQL_CANDIDATAS = `
            + COALESCE(o.cobro_tiempo_muerto, 0) + COALESCE(o.cobro_material, 0) AS gastos,
          o.cobro_aprobado_en,
          o.estado_arl::text AS estado_arl, o.numero_prefactura,
+         -- Colmena · N.º de autorización del lote (va en la columna secuencia); sale en la línea de la factura.
+         CASE WHEN a.nombre ILIKE '%colmena%' THEN (
+           SELECT string_agg(f.secuencia, ', ' ORDER BY f.secuencia)
+             FROM sst.prefactura_filas f JOIN sst.prefacturas p ON p.id = f.prefactura_id
+            WHERE f.orden_id = o.id AND p.numero_prefactura = o.numero_prefactura) END AS numero_autorizacion,
          to_char(COALESCE(o.fecha_ejecucion, o.fecha_programada, o.actualizado_en), 'YYYY-MM-DD') AS fecha_ejecucion,
          doc.documento_id, doc.documento_estado,
          tv.valor AS tarifa_valor, tv.unidad AS tarifa_unidad
@@ -140,6 +145,7 @@ function lineaDeOrden(o, extra = {}) {
     fila_id: extra.fila_id ?? null,
     codigo: o.codigo,
     numero_orden: o.numero_orden,
+    numero_autorizacion: o.numero_autorizacion ?? null,
     codigo_cronograma: o.codigo_cronograma,
     secuencia: o.secuencia,
     empresa_nombre: o.empresa_nombre,
@@ -264,7 +270,7 @@ export async function relacionPorFacturar({ arlId = null, pagadorTerceroId = nul
   // que ya están facturadas de las que simplemente aún no se finalizan.
   const filas = (await db.query(
     `SELECT pf.id AS prefactura_id, f.id, o.id AS orden_id, f.codigo_cronograma, f.secuencia, f.razon_social,
-            f.actividad_programa, f.transporte, f.valor_a_facturar, o.codigo AS orden_codigo,
+            f.actividad_programa, f.transporte, f.valor_a_facturar, o.codigo AS orden_codigo, o.arl_id AS orden_arl_id,
             (o.id IS NOT NULL AND (o.estado_cobro = 'FACTURADA' OR EXISTS (
                SELECT 1 FROM sst.documento_ordenes dor
                 WHERE dor.orden_id = o.id AND dor.documento_validado_id IS NOT NULL))) AS orden_finalizada_facturada,
@@ -280,7 +286,7 @@ export async function relacionPorFacturar({ arlId = null, pagadorTerceroId = nul
        -- importó DESPUÉS de cargar la prefactura, f.orden_id sigue vacío, pero
        -- la orden ya existe y tiene que aparecer (con el motivo que le falte).
        LEFT JOIN LATERAL (
-         SELECT x.id, x.codigo, x.estado_cobro
+         SELECT x.id, x.codigo, x.estado_cobro, x.arl_id
            FROM sst.ordenes_servicio x JOIN sst.arls a ON a.id = x.arl_id
           WHERE x.id = f.orden_id
              OR (f.orden_id IS NULL AND a.nombre ILIKE '%bol%var%'
@@ -318,7 +324,10 @@ export async function relacionPorFacturar({ arlId = null, pagadorTerceroId = nul
     const grupos = [];
     const enPrefactura = new Set();
     for (const pf of prefacturas) {
-      const susFilas = filas.filter((f) => f.prefactura_id === pf.id);
+      // Los reportes de Sura y los lotes de Colmena viven en la misma tabla: sin este filtro sus
+      // órdenes salían TAMBIÉN como una prefactura de Bolívar (22-dic-2026).
+      const susFilas = filas.filter((f) => f.prefactura_id === pf.id
+        && (f.orden_arl_id ?? arl.id) === arl.id);
       const grupo = grupoDePrefactura(pf, susFilas, ordenesPorId);
       susFilas.forEach((f) => f.orden_id && enPrefactura.add(f.orden_id));
       if (grupo.lineas.length) grupos.push(grupo);

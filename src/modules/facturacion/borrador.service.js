@@ -61,11 +61,9 @@ function variablesDeLinea(l) {
     numero_orden: l.numero_orden || l.codigo || '',
     tipo_abreviado: tipoAbreviado(l.tipo_actividad),
     tema: l.tema_actividad || l.tipo_actividad || '',
-    // Q-25 (nueva, sin campo confirmado en `ordenes_servicio`): ningún dato
-    // extraído hoy se llama "número de autorización" (ver §10 del plan al
-    // cerrar esta ficha). Queda vacío a propósito: inventar un campo sería
-    // peor que dejarlo en blanco para que se escriba a mano.
-    numero_autorizacion: '',
+    // Q-25 · Solo Colmena lo tiene, y llega con su listado de autorizaciones
+    // (22-dic-2026). En las demás queda vacío: inventarlo sería peor.
+    numero_autorizacion: l.numero_autorizacion || '',
     cronograma: l.codigo_cronograma || '',
     secuencia: l.secuencia || '',
     empresa: l.empresa_nombre || '',
@@ -77,7 +75,7 @@ function descripcionPorDefecto(l, vars) {
     return [vars.empresa, l.tipo_actividad].filter(Boolean).join(' — ') || 'Servicio SST';
   }
   const tema = vars.tema && vars.tema !== l.tipo_actividad ? ` — ${vars.tema}` : '';
-  return `${l.tipo_actividad || 'Servicio SST'}${tema} (OS ${vars.numero_orden || '—'})`;
+  return `${l.tipo_actividad || 'Servicio SST'}${tema} (OS ${vars.numero_orden || '—'}${vars.numero_autorizacion ? ` AUT ${vars.numero_autorizacion}` : ''})`;
 }
 
 // ─── Ítem a partir de una línea de la relación (A1-03) ─────────────────────

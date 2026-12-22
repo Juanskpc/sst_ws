@@ -40,8 +40,16 @@ export const CATEGORIAS_SOPORTE = [
  */
 export const CATEGORIA_OTROS = { clave: 'otros', etiqueta: 'Otros soportes', orden: 9 };
 
+/**
+ * 22-dic-2026 · Documentos que adjunta la OFICINA, no el profesional: la aprobación
+ * del caso que manda AXA por correo y lo demás que piden para radicar la factura.
+ * No es una casilla: se SUMAN (no se reemplazan), nunca se le piden ni se le muestran
+ * al profesional, y no se pueden devolver en un rechazo.
+ */
+export const CATEGORIA_OFICINA = { clave: 'oficina', etiqueta: 'Documento de la oficina', orden: 10 };
+
 const PORCLAVE = new Map(
-  [...CATEGORIAS_SOPORTE, CATEGORIA_OTROS].map((c) => [c.clave, c]),
+  [...CATEGORIAS_SOPORTE, CATEGORIA_OTROS, CATEGORIA_OFICINA].map((c) => [c.clave, c]),
 );
 
 /**

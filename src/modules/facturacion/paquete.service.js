@@ -23,16 +23,16 @@ import { pdfDeDocumento } from './representacion.service.js';
  *       3.ACTIVIDADES REALIZADAS.pdf  la relación (actividad, n.º de prefactura, valor)
  *       4.PAZ Y SALVO.pdf           la carta de paz y salvo de seguridad social
  *   · AXA → un solo PDF («SOPORTES FE-n.pdf») que repite por cada orden: la orden de
- *     servicio original de AXA y los soportes del profesional.
+ *     servicio original de AXA, los soportes del profesional y lo que adjuntó la oficina.
  *   · COLMENA → pendiente: JD&D todavía no definió cómo lo entrega.
  *
  * El «3» y el «4» de Bolívar se generan sobre el membrete de JD&D
  * (`assets/paquete-arl/`). La firma del representante NO viaja por git: si el archivo
  * está en el servidor se estampa; si no, el paz y salvo sale con el espacio para firmar.
  *
- * ⚠️ En el modelo de AXA cada orden lleva además el correo «Caso aprobado» de la ARL.
- * Ese correo no está en ORBITA (llega al buzón de JD&D): mientras no haya dónde
- * cargarlo, el PDF sale sin él y la pantalla lo avisa.
+ * En el modelo de AXA cada orden cierra con el correo «Caso aprobado» de la ARL. Llega al
+ * buzón de JD&D y desde el 22-dic-2026 la oficina lo adjunta en la orden (categoría
+ * `oficina`); si falta, el paquete sale igual y lo avisa.
  */
 
 const ASSETS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../assets/paquete-arl');
@@ -258,7 +258,13 @@ async function cargar(documentoId, db = pool) {
             -- p. ej. "PRIMEROS AUXILIOS"), no descripcion, que guarda las Observaciones enteras
             -- (contacto, requisitos, «ACTIVIDAD CARGADA EN PROCESO DE LOTE»…).
             COALESCE(NULLIF(btrim(o.tipo_actividad), ''), NULLIF(btrim(o.tema_actividad), ''), o.descripcion) AS actividad, o.tipo_actividad,
-            o.url_archivo_original,
+            -- 22-dic-2026 · La importación guarda el PDF en el LOTE y nunca llenó
+            -- url_archivo_original: el paquete de AXA salía sin la orden original. Solo si
+            -- el lote es de UNA orden: con varias, el PDF llevaría también las de otras empresas.
+            COALESCE(o.url_archivo_original,
+              (SELECT l.url_archivo FROM sst.lotes_importacion l
+                WHERE l.id = o.lote_importacion_id AND l.total_ordenes = 1
+                  AND (l.tipo_mime = 'application/pdf' OR l.url_archivo ILIKE '%.pdf'))) AS url_archivo_original,
             -- La factura de Bolívar va en UNA línea sin orden (20-oct-2026): el valor de cada
             -- orden es el de su fila de prefactura (valor_a_facturar, con transporte y demás
             -- gastos), que es exactamente lo que sumó la línea única de la factura.
@@ -267,7 +273,8 @@ async function cargar(documentoId, db = pool) {
             -- con la factura (8.238.575 frente a 16.129.617).
             COALESCE((SELECT NULLIF(sum(i.total_linea), 0) FROM sst.documento_items i WHERE i.documento_id = $1 AND i.orden_id = o.id),
                      pf.valor_a_facturar, o.cobro_aprobado_total, 0) AS valor,
-            (SELECT count(*)::int FROM sst.archivos_soporte s WHERE s.orden_id = o.id) AS soportes
+            (SELECT count(*)::int FROM sst.archivos_soporte s WHERE s.orden_id = o.id AND s.categoria IS DISTINCT FROM 'oficina') AS soportes,
+            (SELECT count(*)::int FROM sst.archivos_soporte s WHERE s.orden_id = o.id AND s.categoria = 'oficina') AS adicionales
        FROM sst.documento_ordenes dor JOIN sst.ordenes_servicio o ON o.id = dor.orden_id
        -- La fila de prefactura de la orden (enlazada, o por cronograma+secuencia si la orden se
        -- importó después de cargar la prefactura). Si sale en varias, manda la de su prefactura.
@@ -304,15 +311,15 @@ export async function infoPaquete(documentoId) {
     firma_disponible: Boolean(asset('firma-representante.jpg')),
     ordenes: ordenes.map((o) => ({
       id: o.id, codigo: o.codigo, empresa: o.empresa_nombre, secuencia: o.secuencia, actividad: o.actividad,
-      valor: o.valor, soportes: o.soportes, tiene_original: Boolean(o.url_archivo_original),
+      valor: o.valor, soportes: o.soportes, adicionales: o.adicionales, tiene_original: Boolean(o.url_archivo_original),
     })),
   };
 }
 
-async function soportesDe(ordenId, db = pool) {
+async function soportesDe(ordenId, { deOficina = false } = {}, db = pool) {
   const r = await db.query(
-    `SELECT url_archivo, mime, COALESCE(nombre_archivo, nombre_original, 'soporte') AS nombre, categoria
-       FROM sst.archivos_soporte WHERE orden_id = $1 ORDER BY subido_en`, [ordenId],
+    `SELECT url_archivo, mime, COALESCE(CASE WHEN categoria = 'oficina' THEN nombre_original END, nombre_archivo, nombre_original, 'soporte') AS nombre, categoria
+       FROM sst.archivos_soporte WHERE orden_id = $1 AND (COALESCE(categoria, '') = 'oficina') = $2 ORDER BY subido_en`, [ordenId, deOficina],
   );
   const peso = (c) => { const i = ORDEN_CASILLAS.indexOf(String(c ?? '').toLowerCase()); return i < 0 ? ORDEN_CASILLAS.length : i; };
   return r.rows.sort((a, b) => peso(a.categoria) - peso(b.categoria));
@@ -336,7 +343,8 @@ export async function generarPaquete(documentoId, { ordenIds = null } = {}) {
   const avisos = [];
 
   if (formato === 'PDF') {
-    // AXA: un solo PDF; por cada orden, su orden de servicio original y sus soportes.
+    // AXA: un solo PDF; por cada orden, su orden de servicio original, sus soportes y, al
+    // final, lo que adjuntó la oficina (la aprobación del caso), como en «SOPORTES FE-714.pdf».
     const salida = await PDFDocument.create();
     for (const o of ordenes) {
       if (o.url_archivo_original) {
@@ -349,7 +357,9 @@ export async function generarPaquete(documentoId, { ordenIds = null } = {}) {
       }
       const sop = await soportesDe(o.id);
       if (!sop.length) avisos.push(`${o.codigo}: no tiene soportes cargados.`);
-      for (const s of sop) {
+      const adicionales = await soportesDe(o.id, { deOficina: true });
+      if (!adicionales.length) avisos.push(`${o.codigo}: no tiene la aprobación de AXA en «Otros documentos».`);
+      for (const s of [...sop, ...adicionales]) {
         const buf = await storage.get(s.url_archivo).catch(() => null);
         if (!buf) { avisos.push(`${o.codigo}: el soporte «${s.nombre}» ya no está en el almacenamiento.`); continue; }
         if (!(await agregarAlPdf(salida, buf, s.mime, s.nombre))) avisos.push(`${o.codigo}: «${s.nombre}» no es PDF ni imagen y no se incluyó.`);

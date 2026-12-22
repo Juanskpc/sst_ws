@@ -1,6 +1,7 @@
 import { pool, withTransaction } from '../../config/db.js';
 import { badRequest } from '../../utils/httpError.js';
 import { sqlTotalCobro } from '../orders/cobro-orden.service.js';
+import { DESCRIPCION_LOTE_COLMENA } from './colmena.listado.js';
 
 /**
  * T0-09 · Los cinco resultados del cruce prefactura ↔ Orbita, en el orden en
@@ -37,6 +38,12 @@ function clasificar(fila, orden, numeroPrefactura) {
   if (orden.valor_total != null && difieren(orden.valor_total, fila.valor_a_facturar)) {
     return { resultado: RESULTADOS.VALOR_DISTINTO, orden };
   }
+  // Colmena · Sus órdenes llegan sin precio, así que no hay valor que comparar: se comparan las
+  // HORAS. Una orden larga puede autorizarse por partes (80 h en varios lotes) y no debe
+  // quedar marcada sola como si el lote la cubriera entera.
+  if (fila.cantidad != null && orden.horas_asignadas != null && Number(fila.cantidad) !== Number(orden.horas_asignadas)) {
+    return { resultado: RESULTADOS.VALOR_DISTINTO, orden };
+  }
   return { resultado: RESULTADOS.ENCONTRADA, orden };
 }
 
@@ -53,7 +60,7 @@ export async function cruzarFilas(filas, numeroPrefactura, client = pool, arl = 
   for (const fila of filas) {
     const r = await client.query(
       `SELECT o.id, o.codigo, o.estado, o.estado_arl::text AS estado_arl,
-              o.numero_prefactura, ${sqlTotalCobro()} AS valor_total, o.empresa_nombre
+              o.numero_prefactura, ${sqlTotalCobro()} AS valor_total, o.empresa_nombre, o.horas_asignadas
          FROM sst.ordenes_servicio o
          JOIN sst.arls a ON a.id = o.arl_id
         WHERE ${filtroIdentidad}`,
@@ -73,19 +80,32 @@ export async function cruzarFilas(filas, numeroPrefactura, client = pool, arl = 
  */
 /**
  * Cómo se identifica una orden en cada ARL: Bolívar por cronograma + secuencia ($1, $2); ARL SURA por el
- * número de su orden ($1, y `secuencia` no cuenta). 24-oct-2026.
+ * número de su orden ($1, y `secuencia` no cuenta), 24-oct-2026; Colmena igual, y ahí `secuencia` es el
+ * n.º de autorización, 22-dic-2026.
  */
 const IDENTIDAD_BOLIVAR = `a.nombre ILIKE '%bol%var%' AND o.codigo_cronograma = $1 AND o.secuencia = $2`;
 const IDENTIDAD_SURA = `a.nombre ILIKE '%sura%' AND o.numero_orden = $1 AND $2::text IS NOT NULL`;
-const filtroDe = (arl) => (arl === 'SURA' ? IDENTIDAD_SURA : IDENTIDAD_BOLIVAR);
+const IDENTIDAD_COLMENA = `a.nombre ILIKE '%colmena%' AND o.numero_orden = $1 AND $2::text IS NOT NULL`;
+const filtroDe = (arl) => (arl === 'SURA' ? IDENTIDAD_SURA : arl === 'COLMENA' ? IDENTIDAD_COLMENA : IDENTIDAD_BOLIVAR);
 
-export async function prefacturaExistente(numeroPrefactura) {
+/**
+ * El número es único en la tabla y cada ARL numera por su cuenta: un lote de Colmena y una
+ * prefactura de Bolívar tienen los dos 6 dígitos. Si coinciden se corta, en vez de mezclar sus filas.
+ */
+function exigirMismaArl(existente, arl, numero) {
+  if (existente && (existente.plan_descripcion === DESCRIPCION_LOTE_COLMENA) !== (arl === 'COLMENA')) {
+    throw badRequest(`Ya hay una prefactura de otra ARL con el número ${numero}: no se puede cargar esta encima.`);
+  }
+}
+
+export async function prefacturaExistente(numeroPrefactura, arl = 'BOLIVAR') {
   const r = await pool.query(
-    `SELECT p.id, p.cargada_en, u.nombre AS cargada_por_nombre
+    `SELECT p.id, p.cargada_en, p.plan_descripcion, u.nombre AS cargada_por_nombre
        FROM sst.prefacturas p LEFT JOIN sst.usuarios u ON u.id = p.cargada_por
       WHERE p.numero_prefactura = $1`,
     [numeroPrefactura]
   );
+  exigirMismaArl(r.rows[0], arl, numeroPrefactura);
   return r.rows[0] || null;
 }
 
@@ -109,6 +129,10 @@ export async function aplicarPrefactura({ datos, filasMarcadas, nombreArchivo, u
   );
 
   return withTransaction(async (client) => {
+    exigirMismaArl(
+      (await client.query(`SELECT plan_descripcion FROM sst.prefacturas WHERE numero_prefactura = $1`, [datos.numero_prefactura])).rows[0],
+      datos.arl, datos.numero_prefactura,
+    );
     const pf = await client.query(
       `INSERT INTO sst.prefacturas
          (numero_prefactura, plan_codigo, plan_descripcion, fecha_corte, valor_total, nombre_archivo, cargada_por)
@@ -132,7 +156,7 @@ export async function aplicarPrefactura({ datos, filasMarcadas, nombreArchivo, u
       const orden = (await client.query(
         `SELECT o.id, o.codigo, a.nombre AS arl_nombre, o.estado::text AS estado,
                 o.estado_arl::text AS estado_arl, o.numero_prefactura,
-                ${sqlTotalCobro()} AS valor_total
+                ${sqlTotalCobro()} AS valor_total, o.horas_asignadas
            FROM sst.ordenes_servicio o JOIN sst.arls a ON a.id = o.arl_id
           WHERE ${filtroIdentidad} FOR UPDATE OF o`,
         [fila.codigo_cronograma, fila.secuencia]

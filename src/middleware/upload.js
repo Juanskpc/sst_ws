@@ -91,6 +91,12 @@ export const uploadSupports = soportes.fields([
 ]);
 
 /**
+ * 22-dic-2026 · Documentos que adjunta la oficina a una orden. En un campo propio y NO
+ * en `uploadSupports`: ese lo comparte el portal público, y por ahí no deben entrar.
+ */
+export const uploadDocumentosOficina = soportes.array('documentos', MAXIMO_SOPORTES);
+
+/**
  * 16-oct-2026 · Firma digital del profesional: UNA imagen PNG o JPG.
  *
  * No se aceptan PDF: la firma se pinta encima de otros documentos y un PDF

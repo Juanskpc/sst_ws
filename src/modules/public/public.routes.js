@@ -77,7 +77,9 @@ router.get('/support/:token', asyncHandler(async (req, res) => {
   const files = await pool.query(
     `SELECT id, nombre_archivo, nombre_original, categoria, mime, tamano_bytes, subido_en
        FROM sst.archivos_soporte
-      WHERE orden_id=$1 AND profesional_id IS NOT DISTINCT FROM $2 ORDER BY subido_en`,
+      WHERE orden_id=$1 AND profesional_id IS NOT DISTINCT FROM $2
+        AND categoria IS DISTINCT FROM 'oficina' -- lo que adjunta JD&D no es del profesional
+      ORDER BY subido_en`,
     [row.id, row.enlace_profesional_id]
   );
   const rechazados = rechazadosDe(row);
@@ -124,7 +126,8 @@ router.get('/support/:token/files/:fileId', asyncHandler(async (req, res) => {
   const row = await resolveToken(req.params.token);
   const r = await pool.query(
     `SELECT * FROM sst.archivos_soporte
-      WHERE id=$1 AND orden_id=$2 AND profesional_id IS NOT DISTINCT FROM $3`,
+      WHERE id=$1 AND orden_id=$2 AND profesional_id IS NOT DISTINCT FROM $3
+        AND categoria IS DISTINCT FROM 'oficina'`,
     [req.params.fileId, row.id, row.enlace_profesional_id]
   );
   const file = r.rows[0];

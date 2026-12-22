@@ -180,6 +180,16 @@ export async function detalleCobro(ordenId, db = pool) {
   const o = (await db.query(SQL_ORDEN, [ordenId])).rows[0];
   if (!o) throw notFound('Orden no encontrada');
   const cifras = calcular(o);
+  const prefactura = await prefacturaDeOrden(o, cifras, db);
+  // 22-dic-2026 · Sin precio ni tarifa, lo que la ARL ya autorizó en su prefactura o lote manda
+  // sobre el valor por defecto (71.457, que es de Bolívar): Colmena autoriza a 52.000 o 54.000.
+  if (cifras.precio_sugerido?.origen === 'POR_DEFECTO' && prefactura?.honorarios > 0) {
+    const valor = cifras.horas ? Number(deCentavos(aCentavos(prefactura.honorarios / cifras.horas))) : prefactura.honorarios;
+    // Solo si multiplicado da lo autorizado: si las horas no coinciden, que lo decida una persona.
+    if (!difieren(valor * (cifras.horas || 1), prefactura.honorarios)) {
+      cifras.precio_sugerido = { ...cifras.precio_sugerido, valor, origen: 'PREFACTURA' };
+    }
+  }
   const historial = (await db.query(
     `SELECT h.id, h.accion, h.total, h.observacion, h.creado_en, u.nombre AS usuario_nombre
        FROM sst.historial_aprobacion_cobro h LEFT JOIN sst.usuarios u ON u.id = h.usuario_id
@@ -194,7 +204,7 @@ export async function detalleCobro(ordenId, db = pool) {
     particular: !o.arl_id,
     ...cifras,
     gastos_del_sipab: o.gastos_del_sipab,
-    prefactura: await prefacturaDeOrden(o, cifras, db),
+    prefactura,
     aprobacion: o.cobro_aprobado_en
       ? { en: o.cobro_aprobado_en, por: o.cobro_aprobado_por_nombre, total: num(o.cobro_aprobado_total) }
       : null,

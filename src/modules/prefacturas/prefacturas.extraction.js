@@ -51,6 +51,13 @@ export async function extraerPrefactura(buffer) {
   if (!texto.trim()) {
     throw badRequest('El PDF no tiene texto extraíble (parece escaneado); no se puede leer con IA.');
   }
+  // 22-dic-2026 · Cualquier otro PDF se leía como si fuera de Bolívar y salía «Prefactura 0» con
+  // las órdenes partidas (pasó con el listado de Colmena). Mejor decir que no se reconoce.
+  if (!/prefactura/i.test(texto)) {
+    throw badRequest(
+      'Este PDF no es una prefactura de Bolívar, un reporte de facturas de ARL SURA ni un listado de autorizaciones de Colmena.',
+    );
+  }
 
   const cfg = cargarConfigOpenAIExtraccion(process.env);
   let completion;
