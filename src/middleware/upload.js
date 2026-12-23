@@ -87,6 +87,9 @@ export const uploadSupports = soportes.fields([
   // y quién puede mandarlo lo decide el servidor más adelante, con un mensaje
   // que se entiende.
   { name: 'informe', maxCount: 5 },
+  // 23-dic-2026 · Anexos de una investigación de accidente: con el acta y el informe
+  // completan los MAXIMO_SOPORTES de un envío. Espejo de MAX_ANEXOS en `portal.ts`.
+  { name: 'anexos', maxCount: 8 },
   { name: 'files', maxCount: 10 },
 ]);
 

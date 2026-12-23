@@ -24,6 +24,7 @@ las horas y la modalidad; este README solo dice qué es cada archivo.
 | `bolivar/seguimiento.pdf` | Seguimiento de Reuniones y Actividades · Forma AT-031 | AcroForm + marcas dibujadas | sesión |
 | `bolivar/asistencia.pdf` | Registro de Asistencia · FORMA AT-028 | AcroForm | sesión |
 | `bolivar/informe-gestion.docx` | Informe de gestión · **ejemplo diligenciado**, no formato en blanco | **se adjunta tal cual** | **orden** |
+| `bolivar/informe-investigacion-at.docx` | Investigación y análisis de accidente **grave o mortal** · versión 05, octubre 2025 (en blanco). Sale en vez del informe de gestión cuando el título de la orden lo dice (`esInvestigacionGrave`) | **se adjunta tal cual** | **orden** |
 | `colpatria/asistencia.pdf` | Registro Listado de Asistencia | Coordenadas | sesión |
 | `colpatria/ficha-gestion.pdf` | Ficha de Gestión · Proveedor de Gestión del Riesgo (3 págs.) | AcroForm | **orden** |
 | `colpatria/informe-tecnico.docx` | Formato Informe Técnico | **se adjunta tal cual** | **orden** |

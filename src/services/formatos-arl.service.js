@@ -143,6 +143,15 @@ const FORMATOS = {
     etiqueta: 'Informe de gestión · EJEMPLO de otra visita, para reescribirlo entero',
   },
 
+  // 23-dic-2026 · Investigación de accidente GRAVE o MORTAL: la ARL exige su propio
+  // modelo (versión 05, octubre 2025), distinto del informe de gestión. Este SÍ es
+  // una plantilla en blanco; se manda tal cual para que el asesor la redacte.
+  informeInvestigacionBolivar: {
+    archivo: 'bolivar/informe-investigacion-at.docx', modo: 'adjunto', alcance: 'orden',
+    tipo: 'informe_investigacion', nombre: 'informe de investigacion AT grave o mortal (plantilla).docx',
+    etiqueta: 'Informe de investigación de accidente grave o mortal · plantilla de la ARL (Word)',
+  },
+
   // --- AXA Colpatria ---
   asistentesAxa: {
     archivo: 'colpatria/asistencia.pdf', modo: 'plano', alcance: 'sesion',

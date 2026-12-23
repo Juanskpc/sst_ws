@@ -31,6 +31,9 @@ export const CATEGORIAS_SOPORTE = [
   { clave: 'asistencia', etiqueta: 'Lista de asistencia', orden: 2 },
   { clave: 'evidencias', etiqueta: 'Registro fotográfico / evidencias', orden: 3 },
   { clave: 'informe', etiqueta: 'Informe técnico o de gestión', orden: 4 },
+  // 23-dic-2026 · Solo en las investigaciones de accidente grave o mortal de Bolívar.
+  // Admite varios archivos en el mismo envío (`upload.js`).
+  { clave: 'anexos', etiqueta: 'Anexos de la investigación', orden: 5 },
 ];
 
 /**

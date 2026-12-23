@@ -544,6 +544,7 @@ const ETIQUETA_FORMATO = {
   at031: 'AT-031',
   at028: 'AT-028',
   informeBolivar: 'informe de gestión (.docx)',
+  informeInvestigacionBolivar: 'informe de investigación de AT (.docx)',
   asistentesAxa: 'Registro de asistentes',
   fichaAxa: 'Ficha de gestión',
   informeAxa: 'Informe técnico (.docx)',

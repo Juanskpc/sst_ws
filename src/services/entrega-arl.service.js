@@ -181,6 +181,23 @@ export function tipoActividadDeOrden(orden) {
   return { tipo: null, origen: null };
 }
 
+/**
+ * ¿Es la investigación de un accidente grave o mortal?
+ *
+ * Solo lo dice el título: "INVESTIGACION DE ACCIDENTE GRAVE" o "INVESTIGACION DE
+ * ACCCIDENTE MORTAL" (con tres ces, tal como lo escribe el SIPAB). Por eso no se
+ * busca la palabra «accidente». "INVESTIGACION DE INCIDENTES Y ACCIDENTES DE
+ * TRABAJO" es un tema de capacitación y no entra; tampoco una orden marcada como
+ * capacitación, diga lo que diga su título.
+ */
+export function esInvestigacionGrave(orden, tipo = tipoActividadDeOrden(orden).tipo) {
+  if (tipo === TIPOS_ACTIVIDAD.CAPACITACION) return false;
+  const t = String(orden?.tipo_actividad ?? '')
+    .normalize('NFD').replace(/\p{M}/gu, '')
+    .toUpperCase();
+  return /\bINVESTIGACION\b.*\b(GRAVES?|MORTAL(ES)?)\b/s.test(t);
+}
+
 // ---------------------------------------------------------------------------
 // Las reglas
 // ---------------------------------------------------------------------------
@@ -220,6 +237,7 @@ const DEVUELVE = {
   at031: 'acta',
   at028: 'asistencia',
   informeBolivar: 'informe',
+  informeInvestigacionBolivar: 'informe',
 
   // AXA Colpatria · la ficha de gestión y el informe técnico ocupan la misma
   // casilla: son el informe de la actividad, y nunca salen los dos a la vez.
@@ -274,6 +292,20 @@ const REGLAS = [
   // Asesoría y asistencia técnica no llevan registro fotográfico (lo dijo el
   // cliente) ni lista de asistencia aparte: los asistentes se firman dentro del
   // propio AT-031. La asistencia técnica sí entrega informe de gestión.
+  //
+  // 23-dic-2026 · La investigación de un accidente GRAVE o MORTAL llega como una
+  // asistencia técnica más (letra T), pero lleva el modelo de investigación de la
+  // ARL y anexos obligatorios (JD&D, caso EVOLTI 1381244-147). Va ANTES que la general.
+  {
+    arl: 'bolivar', investigacionGrave: true,
+    formatos: ['at031', 'informeInvestigacionBolivar'],
+    extras: ['anexos'],
+    nota: 'Esta orden es la investigación de un accidente GRAVE o MORTAL: redacte el informe en la ' +
+          'plantilla de la ARL que va adjunta (Word), guárdelo en PDF y súbalo en la casilla ' +
+          '"Informe técnico o de gestión". Suba además, en la casilla "Anexos de la investigación", ' +
+          'los documentos que relacione en el numeral ANEXOS del informe: son obligatorios. ' +
+          'Puede subir hasta 8 archivos de máximo 4 MB cada uno.',
+  },
   {
     arl: 'bolivar', tipo: TIPOS_ACTIVIDAD.ASISTENCIA_TECNICA,
     formatos: ['at031', 'informeBolivar'],
@@ -417,8 +449,9 @@ const numero = (v) => {
 };
 
 /** ¿Encaja esta regla con la orden? */
-function encaja(regla, { arl, tipo, modalidad, horas }) {
+function encaja(regla, { arl, tipo, modalidad, horas, investigacionGrave }) {
   if (regla.arl !== arl) return false;
+  if (regla.investigacionGrave && !investigacionGrave) return false;
   if (regla.tipo && regla.tipo !== tipo) return false;
   if (regla.modalidad && regla.modalidad !== modalidad) return false;
   // Sin horas no se puede aplicar un corte por horas: la regla no encaja y se
@@ -440,7 +473,9 @@ export function entregaDeLaOrden(orden) {
   const modalidad = String(orden?.modalidad_ejecucion ?? '').trim().toUpperCase() || null;
   const horas = numero(orden?.horas_asignadas);
 
-  const regla = REGLAS.find((r) => encaja(r, { arl, tipo, modalidad, horas }));
+  const investigacionGrave = esInvestigacionGrave(orden, tipo);
+
+  const regla = REGLAS.find((r) => encaja(r, { arl, tipo, modalidad, horas, investigacionGrave }));
   if (regla) {
     return {
       formatos: [...regla.formatos],

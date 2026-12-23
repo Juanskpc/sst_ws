@@ -2103,7 +2103,7 @@ router.get('/:id/supports', asyncHandler(async (req, res) => {
       ORDER BY (s.profesional_id IS NOT NULL), p.nombre,
                CASE s.categoria
                  WHEN 'acta' THEN 1 WHEN 'asistencia' THEN 2 WHEN 'evidencias' THEN 3
-                 WHEN 'informe' THEN 4 WHEN 'oficina' THEN 10
+                 WHEN 'informe' THEN 4 WHEN 'anexos' THEN 5 WHEN 'oficina' THEN 10
                  ELSE 9 END,
                s.subido_en`,
     [req.params.id]

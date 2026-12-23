@@ -60,7 +60,7 @@ const A4 = [595.22, 842];
 const AZUL = rgb(0.06, 0.09, 0.55);
 const NEGRO = rgb(0, 0, 0);
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-const ORDEN_CASILLAS = ['acta', 'asistencia', 'informe', 'evidencias'];
+const ORDEN_CASILLAS = ['acta', 'asistencia', 'informe', 'anexos', 'evidencias'];
 
 const pesos = (v) => `$${Math.round(Number(v) || 0).toLocaleString('es-CO')}`;
 /** Texto apto para un nombre de archivo dentro del zip (sin tildes raras ni separadores). */
