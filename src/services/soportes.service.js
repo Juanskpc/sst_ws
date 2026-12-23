@@ -31,9 +31,19 @@ export const CATEGORIAS_SOPORTE = [
   { clave: 'asistencia', etiqueta: 'Lista de asistencia', orden: 2 },
   { clave: 'evidencias', etiqueta: 'Registro fotográfico / evidencias', orden: 3 },
   { clave: 'informe', etiqueta: 'Informe técnico o de gestión', orden: 4 },
-  // 23-dic-2026 · Solo en las investigaciones de accidente grave o mortal de Bolívar.
-  // Admite varios archivos en el mismo envío (`upload.js`).
-  { clave: 'anexos', etiqueta: 'Anexos de la investigación', orden: 5 },
+  // 23-dic-2026 · Asistencias técnicas de Bolívar: obligatorios si se investiga un accidente
+  // grave o mortal, opcionales en las demás. Admite varios archivos y también ZIP (`upload.js`).
+  { clave: 'anexos', etiqueta: 'Anexos', orden: 5 },
+  // 23-dic-2026 · Colmena, con los nombres que pidió JD&D. El `orden` las deja tal como las
+  // enumeró: informes, orden de servicio… en la asesoría; asistencia, orden… en la capacitación.
+  // `grupo`: basta UNA de las casillas que lo comparten. El manual de Colmena (ACC-A-047, 9.5)
+  // usa el informe tipo A «donde no se requiera» el tipo B, así que casi siempre va uno solo.
+  { clave: 'registro_asistencia', etiqueta: 'Registro de asistencia', orden: 1.1 },
+  { clave: 'informe_a', etiqueta: 'Informe Tipo A', orden: 1.2, grupo: 'informe' },
+  { clave: 'informe_b', etiqueta: 'Informe Tipo B', orden: 1.3, grupo: 'informe' },
+  { clave: 'orden_servicio', etiqueta: 'Orden de servicio', orden: 1.4 },
+  { clave: 'evaluacion', etiqueta: 'Evaluación de proveedor', orden: 1.5 },
+  { clave: 'seguridad_social', etiqueta: 'Seguridad social', orden: 6 },
 ];
 
 /**
@@ -68,13 +78,50 @@ const PORCLAVE = new Map(
  * exactamente lo que se les pidió cuando se asignaron.
  */
 export function casillasDeOrden(requeridas) {
-  const claves = Array.isArray(requeridas) && requeridas.length
-    ? requeridas.map((c) => String(c).trim().toLowerCase()).filter((c) => PORCLAVE.has(c))
-    : CASILLAS_HISTORICAS;
-  return [...new Set(claves)]
-    .map((c) => PORCLAVE.get(c))
+  const pedidas = new Map(
+    (Array.isArray(requeridas) && requeridas.length ? requeridas : CASILLAS_HISTORICAS)
+      .map((c) => String(c).trim().toLowerCase().split(':'))
+      .filter(([clave]) => PORCLAVE.has(clave)),
+  );
+  return [...pedidas]
+    .map(([clave, marca]) => ({ ...PORCLAVE.get(clave), opcional: esOpcional(clave) || marca === MARCA_OPCIONAL }))
     .sort((a, b) => a.orden - b.orden)
-    .map((c) => ({ clave: c.clave, etiqueta: c.etiqueta, opcional: esOpcional(c.clave) }));
+    .map((c) => ({
+      clave: c.clave, etiqueta: c.etiqueta, opcional: c.opcional,
+      ...(c.grupo && !c.opcional ? { grupo: c.grupo } : {}),
+    }));
+}
+
+/**
+ * Las casillas obligatorias, por su nombre y con las de un mismo `grupo` en una sola
+ * entrada («Informe Tipo A o Informe Tipo B»). Con `subidas`, solo lo que falta.
+ */
+export function etiquetasObligatorias(casillas, subidas = []) {
+  const grupos = new Map();
+  for (const c of casillas.filter((x) => !x.opcional)) {
+    const g = c.grupo ?? c.clave;
+    grupos.set(g, [...(grupos.get(g) ?? []), c]);
+  }
+  return [...grupos.values()]
+    .filter((g) => !g.some((c) => subidas.includes(c.clave)))
+    .map((g) => g.map((c) => c.etiqueta).join(' o '));
+}
+
+/** ['A', 'B', 'C'] → 'A, B y C'. */
+export function enumerar(nombres) {
+  if (nombres.length <= 1) return nombres[0] || '';
+  return `${nombres.slice(0, -1).join(', ')} y ${nombres[nombres.length - 1]}`;
+}
+
+/**
+ * 23-dic-2026 · Los anexos son obligatorios en unas órdenes y opcionales en otras, así
+ * que no basta con mirar la casilla: se congela con la orden, como `anexos:opcional`.
+ */
+const MARCA_OPCIONAL = 'opcional';
+
+/** Lo que se guarda en `soportes_requeridos` a partir de la entrega de la orden. */
+export function casillasACongelar({ soportes, opcionales = [] }) {
+  return soportes.map((c) => (opcionales.includes(c) && !esOpcional(c) ? `${c}:${MARCA_OPCIONAL}` : c));
 }
 
 /**
@@ -118,9 +165,7 @@ export function esCategoriaValida(clave) {
 
 /** 'acta, evidencias' → 'Acta de visita firmada y Registro fotográfico…'. */
 export function listaEtiquetas(claves) {
-  const nombres = (claves || []).map((c) => etiquetaCategoria(c));
-  if (nombres.length <= 1) return nombres[0] || '';
-  return `${nombres.slice(0, -1).join(', ')} y ${nombres[nombres.length - 1]}`;
+  return enumerar((claves || []).map((c) => etiquetaCategoria(c)));
 }
 
 export function etiquetaCategoria(clave) {
@@ -132,6 +177,7 @@ const EXTENSIONES = {
   'application/pdf': 'pdf',
   'image/jpeg': 'jpg',
   'image/png': 'png',
+  'application/zip': 'zip',
 };
 
 /**
@@ -148,7 +194,7 @@ export function nombreCanonico(categoria, mime, indice = 0) {
   const clave = normalizarCategoria(categoria);
   const ext = EXTENSIONES[String(mime || '').toLowerCase()] || 'bin';
   const sufijo = indice > 0 ? `-${indice + 1}` : '';
-  return `${clave}${sufijo}.${ext}`;
+  return `${clave.replaceAll('_', '-')}${sufijo}.${ext}`;
 }
 
 /** Orden de revisión: primero el acta, luego asistencia, luego evidencias. */

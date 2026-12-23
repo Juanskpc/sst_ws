@@ -381,9 +381,17 @@ export async function generarPaquete(documentoId, { ordenIds = null } = {}) {
     const sop = await soportesDe(o.id);
     if (!sop.length) { avisos.push(`${o.codigo}: no tiene soportes cargados; no lleva archivo «2.${k}».`); continue; }
     const salida = await PDFDocument.create();
+    let comprimidos = 0;
     for (const s of sop) {
       const buf = await storage.get(s.url_archivo).catch(() => null);
       if (!buf) { avisos.push(`${o.codigo}: el soporte «${s.nombre}» ya no está en el almacenamiento.`); continue; }
+      // 23-dic-2026 · Los anexos en ZIP no se pueden unir al PDF: van al lado, con el número de su orden.
+      if (s.mime === 'application/zip') {
+        comprimidos += 1;
+        const de = [`ANEXOS${comprimidos > 1 ? ` ${comprimidos}` : ''}`, paraArchivo(o.empresa_nombre, 35)].filter(Boolean).join('-');
+        carpeta.file(`2.${k}.${de}${o.secuencia ? ` SEC ${paraArchivo(o.secuencia, 12)}` : ''}.zip`, buf);
+        continue;
+      }
       if (!(await agregarAlPdf(salida, buf, s.mime, s.nombre))) avisos.push(`${o.codigo}: «${s.nombre}» no es PDF ni imagen y no se incluyó.`);
     }
     if (!salida.getPageCount()) continue;

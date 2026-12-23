@@ -19,6 +19,11 @@ const storage = multer.memoryStorage();
  */
 export const LIMITE_ARCHIVO_MB = 4;
 export const MAXIMO_SOPORTES = 10;
+/**
+ * 23-dic-2026 · Los anexos pueden llegar en una carpeta ZIP (JD&D), que junta muchos
+ * documentos: con 4 MB no serviría. El proxy corta el envío entero en 25 MB.
+ */
+export const LIMITE_ZIP_MB = 20;
 const LIMITE_BYTES = LIMITE_ARCHIVO_MB * 1024 * 1024;
 
 const IMPORT_MIMES = new Set([
@@ -51,19 +56,22 @@ export const uploadImport = multer({
   },
 });
 
+const EXT_ZIP = /\.zip$/i;
+
+// Decir SOLO "permitidos: PDF, JPG, PNG" deja colgado el caso más común de
+// todos: las fotos de un iPhone se guardan como HEIC y el profesional no
+// tiene por qué saber qué es eso ni dónde se cambia.
+const MENSAJE_TIPO =
+  'Ese archivo no se puede subir: solo se admiten PDF, JPG o PNG. ' +
+  'Si es una foto de iPhone (.heic), en Ajustes › Cámara › Formatos elija ' +
+  '"Más compatible", o compártala por WhatsApp y suba la copia.';
+
 const soportes = multer({
   storage,
   limits: { fileSize: LIMITE_BYTES, files: MAXIMO_SOPORTES },
   fileFilter: (_req, file, cb) => {
     if (SUPPORT_MIMES.has(file.mimetype)) return cb(null, true);
-    // Decir SOLO "permitidos: PDF, JPG, PNG" deja colgado el caso más común de
-    // todos: las fotos de un iPhone se guardan como HEIC y el profesional no
-    // tiene por qué saber qué es eso ni dónde se cambia.
-    cb(badRequest(
-      'Ese archivo no se puede subir: solo se admiten PDF, JPG o PNG. ' +
-      'Si es una foto de iPhone (.heic), en Ajustes › Cámara › Formatos elija ' +
-      '"Más compatible", o compártala por WhatsApp y suba la copia.',
-    ));
+    cb(badRequest(MENSAJE_TIPO));
   },
 });
 
@@ -76,7 +84,22 @@ const soportes = multer({
  * abierta desde antes del cambio sigue enviando por ahí, y esos archivos no se
  * pueden perder — entran como categoría 'otros'.
  */
-export const uploadSupports = soportes.fields([
+const casillasSoporte = multer({
+  storage,
+  // El tope de multer es uno para todos los campos: aquí el del ZIP, y los 4 MB de los
+  // demás archivos los aplica `revisarSoportes`.
+  limits: { fileSize: LIMITE_ZIP_MB * 1024 * 1024, files: MAXIMO_SOPORTES },
+  fileFilter: (_req, file, cb) => {
+    if (SUPPORT_MIMES.has(file.mimetype) || (file.fieldname === 'anexos' && EXT_ZIP.test(file.originalname || ''))) {
+      return cb(null, true);
+    }
+    cb(badRequest(
+      file.fieldname === 'anexos'
+        ? 'Ese archivo no se puede subir: los anexos se admiten en PDF, JPG, PNG o carpeta comprimida ZIP.'
+        : MENSAJE_TIPO,
+    ));
+  },
+}).fields([
   { name: 'acta', maxCount: 5 },
   { name: 'asistencia', maxCount: 5 },
   { name: 'evidencias', maxCount: 5 },
@@ -90,8 +113,32 @@ export const uploadSupports = soportes.fields([
   // 23-dic-2026 · Anexos de una investigación de accidente: con el acta y el informe
   // completan los MAXIMO_SOPORTES de un envío. Espejo de MAX_ANEXOS en `portal.ts`.
   { name: 'anexos', maxCount: 8 },
+  // 23-dic-2026 · Casillas de Colmena.
+  { name: 'registro_asistencia', maxCount: 5 },
+  { name: 'informe_a', maxCount: 5 },
+  { name: 'informe_b', maxCount: 5 },
+  { name: 'orden_servicio', maxCount: 5 },
+  { name: 'evaluacion', maxCount: 5 },
+  { name: 'seguridad_social', maxCount: 5 },
   { name: 'files', maxCount: 10 },
 ]);
+
+/** Peso por tipo, y que un .zip lo sea de verdad: el navegador lo declara de cuatro formas distintas. */
+function revisarSoportes(req, _res, next) {
+  for (const file of Object.values(req.files || {}).flat()) {
+    if (!SUPPORT_MIMES.has(file.mimetype)) {
+      if (file.size < 4 || file.buffer.readUInt32BE(0) !== 0x504b0304) {
+        return next(badRequest('Ese archivo .zip está vacío o dañado. Vuelva a comprimir la carpeta e inténtelo de nuevo.'));
+      }
+      file.mimetype = 'application/zip';
+    } else if (file.size > LIMITE_BYTES) {
+      return next(new multer.MulterError('LIMIT_FILE_SIZE', file.fieldname));
+    }
+  }
+  return next();
+}
+
+export const uploadSupports = [casillasSoporte, revisarSoportes];
 
 /**
  * 22-dic-2026 · Documentos que adjunta la oficina a una orden. En un campo propio y NO

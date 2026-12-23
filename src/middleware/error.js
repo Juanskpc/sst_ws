@@ -1,5 +1,5 @@
 import { HttpError } from '../utils/httpError.js';
-import { LIMITE_ARCHIVO_MB, MAXIMO_SOPORTES } from './upload.js';
+import { LIMITE_ARCHIVO_MB, LIMITE_ZIP_MB, MAXIMO_SOPORTES } from './upload.js';
 
 /**
  * Los errores de multer llegan en inglés y en jerga de librería ("File too
@@ -8,10 +8,11 @@ import { LIMITE_ARCHIVO_MB, MAXIMO_SOPORTES } from './upload.js';
  * cuál es el límite y qué hacer a continuación.
  */
 const MULTER = {
-  LIMIT_FILE_SIZE: () =>
+  LIMIT_FILE_SIZE: (err) =>
     `El archivo pesa más de ${LIMITE_ARCHIVO_MB} MB y no se puede subir. ` +
     'Si es una foto, tómela con menos resolución; si es un PDF escaneado, ' +
-    'escanéelo en blanco y negro o divídalo en dos y súbalos por separado.',
+    'escanéelo en blanco y negro o divídalo en dos y súbalos por separado.' +
+    (err.field === 'anexos' ? ` Solo las carpetas ZIP pueden pesar más, hasta ${LIMITE_ZIP_MB} MB.` : ''),
   LIMIT_FILE_COUNT: () =>
     `Son demasiados archivos a la vez (máximo ${MAXIMO_SOPORTES}). Súbalos en dos tandas.`,
   LIMIT_UNEXPECTED_FILE: (err) =>

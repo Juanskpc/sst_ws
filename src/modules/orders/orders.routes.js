@@ -24,7 +24,7 @@ import { parseNumeroCO, parseFechaCO } from '../../utils/parseo.js';
 import { referenciaConEmpresa } from '../../utils/referencia-orden.js';
 import { resolverEmpresaId } from '../companies/companies.service.js';
 import {
-  casillasDeOrden, esCategoriaValida, esOpcional, etiquetaCategoria, listaEtiquetas, normalizarCategoria,
+  casillasACongelar, casillasDeOrden, enumerar, esCategoriaValida, etiquetaCategoria, etiquetasObligatorias, listaEtiquetas, normalizarCategoria,
   nombreCanonico, nombreOriginalLegible, CATEGORIA_OFICINA,
 } from '../../services/soportes.service.js';
 import { uploadDocumentosOficina, uploadSupports } from '../../middleware/upload.js';
@@ -1469,7 +1469,7 @@ async function aplicarAsignacion(req, client, { vistaPrevia = false } = {}) {
   if (programar) {
     await client.query(
       `UPDATE sst.ordenes_servicio SET soportes_requeridos = $2 WHERE id = $1`,
-      [req.params.id, entrega.soportes],
+      [req.params.id, casillasACongelar(entrega)],
     );
   }
 
@@ -1615,11 +1615,13 @@ router.post('/:id/assign', requireRole('admin'), asyncHandler(async (req, res) =
   // visita. Antes el correo hablaba de "los soportes firmados" en abstracto y la
   // lista solo aparecía al abrir el portal, ya de vuelta de la empresa.
   // El registro fotográfico se ofrece pero no se exige (30-sep-2026): el correo lo dice.
-  const obligatorios = result.entrega.soportes.filter((c) => !esOpcional(c));
-  const opcionales = result.entrega.soportes.filter((c) => esOpcional(c));
+  const { opcionales } = result.entrega;
+  const obligatorios = etiquetasObligatorias(casillasDeOrden(casillasACongelar(result.entrega)));
   const queDevolver = [
-    listaEtiquetas(obligatorios),
-    opcionales.length ? `y, si la empresa lo permite, ${listaEtiquetas(opcionales)} (opcional)` : '',
+    enumerar(obligatorios),
+    opcionales.length
+      ? `y, ${opcionales.map((c) => `${c === 'evidencias' ? 'si la empresa lo permite' : 'si los hay'}, ${etiquetaCategoria(c)}`).join('; ')} (opcional)`
+      : '',
   ].filter(Boolean).join(' ');
   // FOR · Qué va adjunto, con su nombre y en el orden en que se generó.
   //
@@ -1892,7 +1894,7 @@ router.post('/:id/assign', requireRole('admin'), asyncHandler(async (req, res) =
           result.entrega.soportes.length
             ? bloqueLista(
                 'Al terminar tendrás que subir',
-                result.entrega.soportes.map((c) => etiquetaCategoria(c) + (esOpcional(c) ? ' (opcional)' : '')),
+                result.entrega.soportes.map((c) => etiquetaCategoria(c) + (opcionales.includes(c) ? ' (opcional)' : '')),
               )
             : '',
           parrafo('Cuando termines la visita, sube los soportes firmados desde aquí (no necesitas iniciar sesión):'),
@@ -2104,6 +2106,8 @@ router.get('/:id/supports', asyncHandler(async (req, res) => {
                CASE s.categoria
                  WHEN 'acta' THEN 1 WHEN 'asistencia' THEN 2 WHEN 'evidencias' THEN 3
                  WHEN 'informe' THEN 4 WHEN 'anexos' THEN 5 WHEN 'oficina' THEN 10
+                 WHEN 'registro_asistencia' THEN 1.1 WHEN 'informe_a' THEN 1.2 WHEN 'informe_b' THEN 1.3
+                 WHEN 'orden_servicio' THEN 1.4 WHEN 'evaluacion' THEN 1.5 WHEN 'seguridad_social' THEN 6
                  ELSE 9 END,
                s.subido_en`,
     [req.params.id]

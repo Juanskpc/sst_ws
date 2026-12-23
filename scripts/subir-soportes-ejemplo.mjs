@@ -33,7 +33,7 @@ if (!codigos.length) {
 const hoy = new Date().toISOString().slice(0, 10);
 
 async function soporteEjemplo(ordenId, codigo, casilla) {
-  const tipoDoc = { acta: 'seguimiento', asistencia: 'asistencia' }[casilla];
+  const tipoDoc = { acta: 'seguimiento', asistencia: 'asistencia', orden_servicio: 'prestacion_servicios', registro_asistencia: 'asistencia', evaluacion: 'evaluacion' }[casilla];
   const gen = tipoDoc && (await pool.query(
     'select url_pdf from sst.documentos_generados where orden_id=$1 and tipo=$2 order by generado_en desc limit 1',
     [ordenId, tipoDoc],
@@ -67,6 +67,7 @@ try {
     if (!o.token) { console.error(`${codigo}: no tiene enlace activo (¿está asignada?)`); continue; }
     const casillas = (Array.isArray(o.soportes_requeridos) && o.soportes_requeridos.length
       ? o.soportes_requeridos : ['acta', 'asistencia', 'evidencias'])
+      .map((c) => c.split(':')[0]) // 'anexos:opcional'
       .filter((c) => !(sinFoto && c === 'evidencias'));
     const form = new FormData();
     for (const c of casillas) {

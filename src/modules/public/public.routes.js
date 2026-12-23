@@ -14,7 +14,7 @@ import { notify } from '../../services/notification.service.js';
 import { referenciaConEmpresa } from '../../utils/referencia-orden.js';
 import { comprimirSoporte } from '../../services/compress.service.js';
 import {
-  casillasDeOrden, esOpcional, etiquetaCategoria, listaEtiquetas, normalizarCategoria,
+  casillasDeOrden, enumerar, etiquetaCategoria, etiquetasObligatorias, listaEtiquetas, normalizarCategoria,
   nombreCanonico, nombreOriginalLegible,
 } from '../../services/soportes.service.js';
 
@@ -143,7 +143,9 @@ router.get('/support/:token/files/:fileId', asyncHandler(async (req, res) => {
     throw err;
   }
   res.setHeader('Content-Type', file.mime || 'application/octet-stream');
-  res.setHeader('Content-Disposition', `inline; filename="${nombre}"`);
+  // Un ZIP no se puede ver en el navegador: se descarga.
+  const modo = file.mime === 'application/zip' ? 'attachment' : 'inline';
+  res.setHeader('Content-Disposition', `${modo}; filename="${nombre}"`);
   res.send(buffer);
 }));
 
@@ -170,7 +172,8 @@ router.post('/support/:token/files', uploadSupports, asyncHandler(async (req, re
     // Lo que se le pidió a ESTA orden. Es lo que decide tanto qué falta como qué
     // sobra: mandar un informe en una capacitación que no lo lleva no es un
     // extra inofensivo, es un documento que nadie va a revisar.
-    const deLaOrden = casillasDeOrden(row.soportes_requeridos).map((c) => c.clave);
+    const casillas = casillasDeOrden(row.soportes_requeridos);
+    const deLaOrden = casillas.map((c) => c.clave);
 
     // SUP-05 · El enlace solo admite carga en DOS momentos: la entrega inicial y
     // la corrección de lo que se devolvió. Entre medias está en revisión y se
@@ -229,16 +232,18 @@ router.post('/support/:token/files', uploadSupports, asyncHandler(async (req, re
     // Se entrega todo de una vez o no se entrega.
     //
     // 30-sep-2026 · El registro fotográfico es OPCIONAL en la entrega inicial
-    // (`esOpcional`): se acepta si llega, pero su ausencia no frena el envío. En
+    // (`opcional`): se acepta si llega, pero su ausencia no frena el envío. En
     // una corrección no hay opcionales: lo devuelto se devolvió porque hacía falta.
-    const requeridas = hayRechazo ? rechazados : deLaOrden.filter((c) => !esOpcional(c));
-    const faltan = requeridas.filter((c) => !subidas.includes(c));
+    // Las casillas de un mismo `grupo` se cumplen con una de ellas (informes de Colmena).
+    const faltan = hayRechazo
+      ? rechazados.filter((c) => !subidas.includes(c)).map((c) => etiquetaCategoria(c))
+      : etiquetasObligatorias(casillas, subidas);
     if (faltan.length) {
       throw badRequest(
         hayRechazo
-          ? `Falta adjuntar: ${listaEtiquetas(faltan)}. Los documentos devueltos se envían ` +
-            `todos juntos: adjunte los ${requeridas.length} y vuelva a enviar.`
-          : `Falta adjuntar: ${listaEtiquetas(faltan)}. Los documentos obligatorios de la ` +
+          ? `Falta adjuntar: ${enumerar(faltan)}. Los documentos devueltos se envían ` +
+            `todos juntos: adjunte los ${rechazados.length} y vuelva a enviar.`
+          : `Falta adjuntar: ${enumerar(faltan)}. Los documentos obligatorios de la ` +
             'visita se envían juntos, en un solo envío.',
       );
     }

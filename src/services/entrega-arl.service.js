@@ -32,7 +32,7 @@
  * arrastrar `pdf-lib` ni los assets.
  */
 import { normalizarTipoActividadBolivar } from '../utils/bolivar.js';
-import { esCategoriaValida, ordenCategoria } from './soportes.service.js';
+import { esCategoriaValida, esOpcional, ordenCategoria } from './soportes.service.js';
 
 /** 'AXA Colpatria' → 'colpatria'; 'Bolívar' → 'bolivar'. Sin tildes. */
 export function carpetaArl(nombre) {
@@ -227,10 +227,8 @@ const CORTE_HORAS_AXA = 16;
  * puede deducirse de aquí.
  *
  * `null` = ese formato no vuelve por el portal. Son de dos clases: los que son
- * material de trabajo (la plantilla de presentaciones de Colmena) y los que sí
- * se devuelven a la ARL pero para los que el portal **no tiene casilla**
- * (evaluación y registro de ejecución de Colmena). Lo segundo es un hueco
- * conocido, no una decisión: se pedirían el día que se añadan las casillas.
+ * material de trabajo (la plantilla de presentaciones de Colmena) y el registro
+ * de ejecución en Excel, que ya no se envía.
  */
 const DEVUELVE = {
   // Bolívar · el AT-031 de seguimiento ES el acta de la visita.
@@ -245,16 +243,16 @@ const DEVUELVE = {
   fichaAxa: 'informe',
   informeAxa: 'informe',
 
-  // Colmena · la prestación de servicios es lo que firma la empresa para dar la
-  // visita por prestada; hace de acta.
-  prestacionColmena: 'acta',
-  asistenciaColmena: 'asistencia',
-  informeColmenaA: 'informe',
-  informeColmenaB: 'informe',
+  // Colmena · la prestación de servicios se escribe sobre la propia orden de servicio
+  // de Colmena, y así la llama JD&D (23-dic-2026: cada documento con su casilla).
+  prestacionColmena: 'orden_servicio',
+  asistenciaColmena: 'registro_asistencia',
+  evaluacionColmena: 'evaluacion',
+  informeColmenaA: 'informe_a',
+  informeColmenaB: 'informe_b',
   // ARL SURA · la asistencia firmada por los asistentes y el informe de la asesoría.
   asistenciaSura: 'asistencia',
   informeSura: 'informe',
-  evaluacionColmena: null,
   registroEjecucionColmena: null,
   plantillaColmena: null,
 };
@@ -269,6 +267,7 @@ const DEVUELVE = {
  * fotográfico, que no tiene formulario, y el informe de una ARL que no nos ha
  * entregado el suyo en blanco. Va por separado para que se lea como lo que es
  * —una excepción— y no se pueda volver a desajustar de los formatos.
+ * `opcionales` se ofrecen igual que los `extras`, pero no frenan el envío.
  * `nota` sale en el correo del profesional cuando hace falta explicarle algo
  * que no viaja como adjunto.
  */
@@ -302,18 +301,20 @@ const REGLAS = [
     extras: ['anexos'],
     nota: 'Esta orden es la investigación de un accidente GRAVE o MORTAL: redacte el informe en la ' +
           'plantilla de la ARL que va adjunta (Word), guárdelo en PDF y súbalo en la casilla ' +
-          '"Informe técnico o de gestión". Suba además, en la casilla "Anexos de la investigación", ' +
-          'los documentos que relacione en el numeral ANEXOS del informe: son obligatorios. ' +
-          'Puede subir hasta 8 archivos de máximo 4 MB cada uno.',
+          '"Informe técnico o de gestión". Suba además, en la casilla "Anexos", los documentos que ' +
+          'relacione en el numeral ANEXOS del informe: son obligatorios. Puede subirlos en PDF ' +
+          'o, si son muchos, en una carpeta comprimida ZIP.',
   },
   {
     arl: 'bolivar', tipo: TIPOS_ACTIVIDAD.ASISTENCIA_TECNICA,
     formatos: ['at031', 'informeBolivar'],
+    opcionales: ['anexos'],
     nota: 'El informe de gestión que va adjunto es un EJEMPLO ya diligenciado de otra visita: ' +
           'es el modelo que usa Bolívar, no un formato en blanco. Úselo como guía y reescriba ' +
           'TODO su contenido con los datos de esta orden —empresa, NIT, fechas, hallazgos, ' +
           'fotografías y su propia firma— antes de subirlo en la casilla "Informe técnico o de ' +
-          'gestión". No lo devuelva con los datos del ejemplo.',
+          'gestión". No lo devuelva con los datos del ejemplo. Si tiene anexos, súbalos en la casilla ' +
+          '"Anexos" (opcional), en PDF o en una carpeta comprimida ZIP.',
   },
   {
     arl: 'bolivar', tipo: TIPOS_ACTIVIDAD.ASESORIA,
@@ -352,17 +353,23 @@ const REGLAS = [
   // `formatos-arl.service.js` por si otra regla las vuelve a necesitar, y
   // ninguna de las dos volvía por el portal (`DEVUELVE` = null), así que las
   // casillas de soportes no cambian.
+  //
+  // 23-dic-2026 · Casillas por tipo, como las enumeró JD&D. La asesoría ya no lleva
+  // registro de asistencia (ni se envía el formato) ni registro fotográfico. Colmena
+  // solo maneja estos dos tipos: ver `tipoParaReglas`.
   {
     arl: 'colmena', tipo: TIPOS_ACTIVIDAD.CAPACITACION,
     formatos: ['prestacionColmena', 'asistenciaColmena', 'evaluacionColmena'],
     extras: ['evidencias'],
+    opcionales: ['seguridad_social'],
   },
   {
     arl: 'colmena', tipo: TIPOS_ACTIVIDAD.ASESORIA,
-    formatos: ['prestacionColmena', 'asistenciaColmena', 'informeColmenaA', 'informeColmenaB'],
-    extras: ['evidencias'],
-    nota: 'Se adjuntan los DOS modelos de informe de Colmena (tipo A y tipo B). Use el que ' +
-          'corresponda a esta actividad y descarte el otro.',
+    formatos: ['prestacionColmena', 'informeColmenaA', 'informeColmenaB'],
+    opcionales: ['seguridad_social'],
+    nota: 'Se adjuntan los DOS modelos de informe de Colmena (Tipo A y Tipo B). Use el que ' +
+          'corresponda a esta actividad, guárdelo en PDF y súbalo en su casilla: basta con uno de ' +
+          'los dos, y si la actividad requiere ambos puede subir los dos.',
   },
 
   // --- ARL SURA (24-oct-2026) ---
@@ -398,6 +405,9 @@ const RESPALDO = {
   colmena: {
     formatos: ['prestacionColmena', 'asistenciaColmena'],
     extras: ['evidencias'],
+    // Sin saber si es asesoría o capacitación solo se exige la orden de servicio: lo demás
+    // se ofrece, para no frenarle el envío a nadie por un documento que no le toca.
+    opcionales: ['registro_asistencia', 'informe_a', 'informe_b', 'evaluacion', 'seguridad_social'],
   },
   sura: { formatos: ['asistenciaSura'] },
 };
@@ -436,7 +446,7 @@ for (const regla of [...REGLAS, ...Object.values(RESPALDO)]) {
       throw new Error(`[entrega-arl] el formato '${clave}' no dice en qué casilla vuelve (DEVUELVE).`);
     }
   }
-  for (const extra of regla.extras ?? []) {
+  for (const extra of [...(regla.extras ?? []), ...(regla.opcionales ?? [])]) {
     if (!esCategoriaValida(extra)) {
       throw new Error(`[entrega-arl] '${extra}' no es una casilla del portal.`);
     }
@@ -447,6 +457,14 @@ const numero = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 };
+
+/**
+ * Colmena solo maneja asesorías y capacitaciones (JD&D, 23-dic-2026): lo que su orden
+ * titule «asistencia técnica» se entrega como asesoría.
+ */
+function tipoParaReglas(arl, tipo) {
+  return arl === 'colmena' && tipo === TIPOS_ACTIVIDAD.ASISTENCIA_TECNICA ? TIPOS_ACTIVIDAD.ASESORIA : tipo;
+}
 
 /** ¿Encaja esta regla con la orden? */
 function encaja(regla, { arl, tipo, modalidad, horas, investigacionGrave }) {
@@ -464,12 +482,13 @@ function encaja(regla, { arl, tipo, modalidad, horas, investigacionGrave }) {
 /**
  * Qué se le entrega al profesional y qué tiene que devolver.
  *
- * @returns {{formatos: string[], soportes: string[], nota: string|null,
+ * @returns {{formatos: string[], soportes: string[], opcionales: string[], nota: string|null,
  *            arl: string, tipo: string|null, porRespaldo: boolean}}
  */
 export function entregaDeLaOrden(orden) {
   const arl = carpetaArl(orden?.arl_nombre);
-  const { tipo, origen } = tipoActividadDeOrden(orden);
+  const { tipo: tipoOrden, origen } = tipoActividadDeOrden(orden);
+  const tipo = tipoParaReglas(arl, tipoOrden);
   const modalidad = String(orden?.modalidad_ejecucion ?? '').trim().toUpperCase() || null;
   const horas = numero(orden?.horas_asignadas);
 
@@ -477,19 +496,23 @@ export function entregaDeLaOrden(orden) {
 
   const regla = REGLAS.find((r) => encaja(r, { arl, tipo, modalidad, horas, investigacionGrave }));
   if (regla) {
+    const soportes = soportesDe(regla.formatos, [...(regla.extras ?? []), ...(regla.opcionales ?? [])]);
     return {
       formatos: [...regla.formatos],
-      soportes: soportesDe(regla.formatos, regla.extras),
+      soportes,
+      opcionales: soportes.filter((c) => esOpcional(c) || regla.opcionales?.includes(c)),
       nota: regla.nota ?? null,
       arl, tipo, origen, porRespaldo: false,
     };
   }
 
   const respaldo = RESPALDO[arl];
+  // Sin ARL conocida no hay formatos, y sin formatos no hay nada que derivar.
+  const soportes = respaldo ? soportesDe(respaldo.formatos, [...(respaldo.extras ?? []), ...(respaldo.opcionales ?? [])]) : [...SOPORTES_POR_DEFECTO];
   return {
     formatos: respaldo ? [...respaldo.formatos] : [],
-    // Sin ARL conocida no hay formatos, y sin formatos no hay nada que derivar.
-    soportes: respaldo ? soportesDe(respaldo.formatos, respaldo.extras) : [...SOPORTES_POR_DEFECTO],
+    soportes,
+    opcionales: soportes.filter((c) => esOpcional(c) || respaldo?.opcionales?.includes(c)),
     nota: null,
     arl, tipo, origen, porRespaldo: true,
   };
